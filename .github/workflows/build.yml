@@ -40,8 +40,9 @@ jobs:
         run: |
           mkdir -p build_workspace/zelda
           sftp -o StrictHostKeyChecking=no ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} << 'EOF'
-          get /home/ubuntu/switch/prod.keys build_workspace/zelda/
-          get "/home/ubuntu/switch/Donkey Kong Bananza.nup" build_workspace/zelda/
+          get /home/ubuntu/switch/prod.keys build_workspace/fifa23/
+          get "/home/ubuntu/switch/FIFA 23.nsz" build_workspace/fifa23/
+          get "/home/ubuntu/switch/FIFA 23 Update.nsz" build_workspace/fifa23/
           bye
           EOF
 

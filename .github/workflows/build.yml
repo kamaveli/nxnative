@@ -38,7 +38,7 @@ jobs:
 
       - name: Pobieranie kluczy i plików gry z Twojego VPS
         run: |
-          mkdir -p build_workspace/zelda
+          mkdir -p build_workspace/fifa23
           sftp -o StrictHostKeyChecking=no ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} << 'EOF'
           get /home/ubuntu/switch/prod.keys build_workspace/fifa23/
           get "/home/ubuntu/switch/FIFA 23.nsz" build_workspace/fifa23/

@@ -64,7 +64,7 @@ jobs:
           python3 tools/engine.py sync
 
           export DM_FULL_ROMFS=1
-          python3 engine/scripts/build_ipa_from_nsp.py ../build_workspace/zelda -k ../build_workspace/zelda/prod.keys
+          python3 engine/scripts/build_ipa_from_nsp.py ../build_workspace/fifa23 -k ../build_workspace/fifa23/prod.keys
 
           find .. -name "*.ipa" -o -name "romfs.img"
 

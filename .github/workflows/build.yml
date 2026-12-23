@@ -38,7 +38,7 @@ jobs:
 
       - name: Pobieranie kluczy i plików gry z Twojego VPS
         run: |
-          mkdir -p build_workspace/fifa23
+          mkdir -p build_workspace/eldenring
           sftp -o StrictHostKeyChecking=no ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} << 'EOF'
           get /home/ubuntu/switch/prod.keys build_workspace/eldenring
           get "/home/ubuntu/switch/ELDEN RING Tarnished Edition.nup" build_workspace/eldenring/

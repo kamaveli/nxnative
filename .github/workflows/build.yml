@@ -40,9 +40,8 @@ jobs:
         run: |
           mkdir -p build_workspace/fifa23
           sftp -o StrictHostKeyChecking=no ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} << 'EOF'
-          get /home/ubuntu/switch/prod.keys build_workspace/fifa23/
-          get "/home/ubuntu/switch/FIFA 23.nsz" build_workspace/fifa23/
-          get "/home/ubuntu/switch/FIFA 23 Update.nsz" build_workspace/fifa23/
+          get /home/ubuntu/switch/prod.keys build_workspace/eldenring
+          get "/home/ubuntu/switch/ELDEN RING Tarnished Edition.nup" build_workspace/eldenring/
           bye
           EOF
 
@@ -64,7 +63,7 @@ jobs:
           python3 tools/engine.py sync
 
           export DM_FULL_ROMFS=1
-          python3 engine/scripts/build_ipa_from_nsp.py ../build_workspace/fifa23 -k ../build_workspace/fifa23/prod.keys
+          python3 engine/scripts/build_ipa_from_nsp.py ../build_workspace/eldenring -k ../build_workspace/eldenring/prod.keys
 
           find .. -name "*.ipa" -o -name "romfs.img"
 

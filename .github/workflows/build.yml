@@ -5,7 +5,7 @@ on:
 
 jobs:
   build:
-    runs-on: namespace-profile-nxnative
+    runs-on: namespace-profile-elden
 
     steps:
       - name: Sprawdź Xcode

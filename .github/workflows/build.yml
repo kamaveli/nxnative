@@ -67,13 +67,15 @@ jobs:
 
           find .. -name "*.ipa" -o -name "romfs.img"
 
-      - name: Podział IPA na paczki i wysyłka na VPS
+      - name: Podział IPA na paczki i wysyłka na VPS (bez ubijania joba)
+        continue-on-error: true
         run: |
-          set -euo pipefail
+          set -uo pipefail
 
-          IPA=$(find build_workspace -name "*.ipa" ! -iname "*probe*.ipa" -type f | head -n 1)
+          df -h
+
+          IPA=$(find . -path './venv' -prune -o -name "*.ipa" ! -name "*probe*.ipa" -type f -print | head -n 1 || true)
           echo "Znaleziony IPA: ${IPA:-brak}"
-          ls -lh "${IPA:-}"
           if [ -z "${IPA:-}" ]; then
             echo "Brak pliku IPA"
             exit 1
@@ -83,30 +85,46 @@ jobs:
           mkdir -p "$OUT_DIR"
           BASE_NAME=$(basename "$IPA")
 
-          shasum -a 256 "$IPA" > "$OUT_DIR/${BASE_NAME}.sha256"
-          split -b 10G -a 2 "$IPA" "$OUT_DIR/${BASE_NAME}.part_"
-          shasum -a 256 "$OUT_DIR/${BASE_NAME}.part_"* > "$OUT_DIR/parts.sha256"
-          ls -lh "$OUT_DIR"
+          if [ ! -f "$OUT_DIR/${BASE_NAME}.part_aa" ]; then
+            shasum -a 256 "$IPA" > "$OUT_DIR/${BASE_NAME}.sha256"
+            split -b 5G -a 2 "$IPA" "$OUT_DIR/${BASE_NAME}.part_"
+            (cd "$OUT_DIR" && shasum -a 256 "${BASE_NAME}.part_"* > parts.sha256)
+            rm -f "$IPA" build_workspace/eldenring/*.nup
+          fi
+
+          REMOTE_DIR="/home/ubuntu/switch"
+          SSH_CMD="ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=20 -o ServerAliveCountMax=6"
+          FAILED_FILES=()
 
           for file in "$OUT_DIR/${BASE_NAME}.sha256" "$OUT_DIR/${BASE_NAME}.part_"* "$OUT_DIR/parts.sha256"; do
+            [ -e "$file" ] || continue
             fname=$(basename "$file")
             ok=0
-            for attempt in 1 2 3; do
-              echo "Wysyłanie $fname (próba $attempt/3)..."
-              if sftp -o StrictHostKeyChecking=no -o BatchMode=yes "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" <<EOF
-          cd /home/ubuntu/switch
-          put "$file" "$fname"
-          bye
-          EOF
-              then
+
+            for attempt in 1 2 3 4 5 6; do
+              echo "Wysyłanie/wznawianie $fname (próba $attempt/6)..."
+              if rsync -av --partial --partial-dir=.rsync-partial --timeout=120 \
+                -e "$SSH_CMD" \
+                "$file" "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${REMOTE_DIR}/${fname}"; then
                 ok=1
                 break
               fi
-              echo "Błąd wysyłania $fname, czekam 15s..."
-              sleep 15
+              wait_s=$((attempt * 20))
+              echo "Błąd $fname — czekam ${wait_s}s i próbuję dalej..."
+              sleep "$wait_s"
             done
-            if [ "$ok" -ne 1 ]; then
-              echo "Nie udało się wysłać $fname po 3 próbach"
-              exit 1
+
+            if [ "$ok" -eq 1 ]; then
+              rm -f "$file"
+            else
+              echo "Odkładam $fname na później (nie przerywam reszty)"
+              FAILED_FILES+=("$fname")
             fi
           done
+
+          echo "=== Podsumowanie wysyłki ==="
+          if [ "${#FAILED_FILES[@]}" -gt 0 ]; then
+            printf 'Niewysłane pliki: %s\n' "${FAILED_FILES[@]}"
+            exit 1
+          fi
+          echo "Wszystkie paczki wysłane."

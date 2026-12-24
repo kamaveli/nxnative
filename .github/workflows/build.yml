@@ -67,7 +67,7 @@ jobs:
 
           find .. -name "*.ipa" -o -name "romfs.img"
 
-            - name: Podział IPA na paczki i wysyłka na VPS
+      - name: Podział IPA na paczki i wysyłka na VPS
         run: |
           set -euo pipefail
 

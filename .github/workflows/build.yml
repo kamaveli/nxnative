@@ -88,20 +88,24 @@ jobs:
 
       - name: Podział IPA na paczki i wysyłka na VPS (bez ubijania joba)
         continue-on-error: true
+        env:
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          REMOTE_DIR: /home/ubuntu/switch
+          PART_SIZE: 1G
         run: |
           set -uo pipefail
 
+          echo "=== Miejsce na runnerze ==="
           df -h
 
-          # Szukaj wyłącznie IPA powiązanego z Elden Ringiem (z pominięciem probe / DmProbe)
           IPA=$(find . -path './nx_source/venv' -prune -o \
             -iname "*elden*.ipa" ! -iname "*probe*.ipa" -type f -print \
             | sort -r | head -n 1)
 
-          # Awaryjnie: największy plik .ipa, który nie jest probe/dmprobe
           if [ -z "${IPA:-}" ]; then
             IPA=$(find . -path './nx_source/venv' -prune -o \
-              -iname "*.ipa" ! -iname "*probe*.ipa" ! -iname "*dmprobe*.ipa" -type f -exec stat -f '%z %N' {} + 2>/dev/null \
+              -iname "*.ipa" ! -iname "*probe*.ipa" ! -iname "*dmprobe*.ipa" -type f -exec stat -f '%z %N' {} + \
               | sort -nr | head -n 1 | cut -d' ' -f2-)
           fi
 
@@ -116,45 +120,72 @@ jobs:
           mkdir -p "$OUT_DIR"
           BASE_NAME=$(basename "$IPA")
 
+          echo "=== Liczenie SHA256 i podział na paczki ($PART_SIZE) ==="
           shasum -a 256 "$IPA" > "$OUT_DIR/${BASE_NAME}.sha256"
-          split -b 5G -a 2 "$IPA" "$OUT_DIR/${BASE_NAME}.part_"
+          split -b "$PART_SIZE" -d -a 3 "$IPA" "$OUT_DIR/${BASE_NAME}.part_"
           (cd "$OUT_DIR" && shasum -a 256 "${BASE_NAME}".part_* > parts.sha256)
-          rm -f "$IPA" build_workspace/eldenring/*.nup
 
-          REMOTE_DIR="/home/ubuntu/switch"
-          SSH_CMD="ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=20 -o ServerAliveCountMax=6"
+          # Sprzątanie ciężkich artefaktów pośrednich przed wysyłką
+          rm -f build_workspace/eldenring/*.nup
+
+          SSH_BASE="ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=8"
+          RSYNC_SSH="$SSH_BASE"
+
+          echo "=== Sprawdzenie VPS i wolnego miejsca ==="
+          $SSH_BASE "${VPS_USER}@${VPS_HOST}" "mkdir -p '${REMOTE_DIR}' && df -h '${REMOTE_DIR}'" || {
+            echo "Nie udało się połączyć z VPS przed wysyłką."
+            exit 1
+          }
+
           FAILED_FILES=()
+          ALL_OK=1
 
-          for file in "$OUT_DIR/${BASE_NAME}.sha256" "$OUT_DIR/${BASE_NAME}".part_* "$OUT_DIR/parts.sha256"; do
+          for file in \
+            "$OUT_DIR/${BASE_NAME}.sha256" \
+            "$OUT_DIR/parts.sha256" \
+            "$OUT_DIR/${BASE_NAME}".part_*
+          do
             [ -e "$file" ] || continue
             fname=$(basename "$file")
             ok=0
 
-            for attempt in 1 2 3 4 5 6; do
-              echo "Wysyłanie/wznawianie $fname (próba $attempt/6)..."
-              if rsync -av --partial --partial-dir=.rsync-partial --timeout=120 \
-                -e "$SSH_CMD" \
-                "$file" "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${REMOTE_DIR}/"
+            for attempt in 1 2 3 4 5 6 7 8; do
+              echo "Wysyłanie/wznawianie $fname (próba $attempt/8)..."
+              if rsync -avh --partial --partial-dir=.rsync-partial --timeout=180 --contimeout=30 \
+                -e "$RSYNC_SSH" \
+                "$file" "${VPS_USER}@${VPS_HOST}:${REMOTE_DIR}/"
               then
                 ok=1
                 break
               fi
+
               wait_s=$((attempt * 20))
+              [ "$wait_s" -gt 120 ] && wait_s=120
               echo "Błąd $fname - czekam ${wait_s}s i próbuję dalej..."
               sleep "$wait_s"
             done
 
-            if [ "$ok" -eq 1 ]; then
-              rm -f "$file"
-            else
+            if [ "$ok" -ne 1 ]; then
               echo "Odkładam $fname na później (nie przerywam reszty)"
               FAILED_FILES+=("$fname")
+              ALL_OK=0
             fi
           done
 
-          echo "=== Podsumowanie wysyłki ==="
-          if [ "${#FAILED_FILES[@]}" -gt 0 ]; then
+          echo "=== Stan plików na VPS ==="
+          $SSH_BASE "${VPS_USER}@${VPS_HOST}" "ls -lh '${REMOTE_DIR}'" || true
+
+          if [ "$ALL_OK" -eq 1 ]; then
+            echo "=== Weryfikacja SHA256 po stronie VPS ==="
+            $SSH_BASE "${VPS_USER}@${VPS_HOST}" "cd '${REMOTE_DIR}' && sha256sum -c parts.sha256" && {
+              rm -f "$IPA" "$OUT_DIR/${BASE_NAME}".part_*
+              echo "Wszystkie paczki wysłane i zweryfikowane."
+            } || {
+              echo "UWAGA: Weryfikacja SHA256 na VPS nie przeszła — zostawiam lokalne pliki."
+              exit 1
+            }
+          else
+            echo "=== Podsumowanie wysyłki ==="
             printf 'Niewysłane pliki: %s\n' "${FAILED_FILES[@]}"
             exit 1
           fi
-          echo "Wszystkie paczki wysłane."

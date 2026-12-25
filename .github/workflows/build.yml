@@ -67,6 +67,25 @@ jobs:
 
           find .. -name "*.ipa" -o -name "romfs.img"
 
+      - name: Kompilacja i budowanie IPA dla iOS
+        run: |
+          cd nx_source
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -downloadComponent MetalToolchain || true
+          brew bundle --file=Brewfile
+          python3 -m venv venv
+          source venv/bin/activate
+          pip install --upgrade pip
+          pip install lz4 capstone fonttools zbic nsz
+
+          python3 tools/engine.py sync
+
+          export DM_FULL_ROMFS=1
+          python3 engine/scripts/build_ipa_from_nsp.py ../build_workspace/eldenring -k ...
+
+          echo "=== Pliki IPA w workspace ==="
+          find .. -path '*/venv' -prune -o -iname "*.ipa" -print
+
       - name: Podział IPA na paczki i wysyłka na VPS (bez ubijania joba)
         continue-on-error: true
         run: |
@@ -74,29 +93,39 @@ jobs:
 
           df -h
 
-          IPA=$(find . -path './venv' -prune -o -name "*.ipa" ! -name "*probe*.ipa" -type f -print | head -n 1 || true)
-          echo "Znaleziony IPA: ${IPA:-brak}"
+          # Szukaj wyłącznie IPA powiązanego z Elden Ringiem (z pominięciem probe / DmProbe)
+          IPA=$(find . -path './nx_source/venv' -prune -o \
+            -iname "*elden*.ipa" ! -iname "*probe*.ipa" -type f -print \
+            | sort -r | head -n 1)
+
+          # Awaryjnie: największy plik .ipa, który nie jest probe/dmprobe
           if [ -z "${IPA:-}" ]; then
-            echo "Brak pliku IPA"
+            IPA=$(find . -path './nx_source/venv' -prune -o \
+              -iname "*.ipa" ! -iname "*probe*.ipa" ! -iname "*dmprobe*.ipa" -type f -exec stat -f '%z %N' {} + 2>/dev/null \
+              | sort -nr | head -n 1 | cut -d' ' -f2-)
+          fi
+
+          echo "Znaleziony IPA: ${IPA:-brak}"
+          if [ -z "${IPA:-}" ] || [ ! -f "$IPA" ]; then
+            echo "Brak pliku IPA dla Elden Ringa!"
             exit 1
           fi
 
           OUT_DIR="build_workspace/ipa_parts"
+          rm -rf "$OUT_DIR"
           mkdir -p "$OUT_DIR"
           BASE_NAME=$(basename "$IPA")
 
-          if [ ! -f "$OUT_DIR/${BASE_NAME}.part_aa" ]; then
-            shasum -a 256 "$IPA" > "$OUT_DIR/${BASE_NAME}.sha256"
-            split -b 5G -a 2 "$IPA" "$OUT_DIR/${BASE_NAME}.part_"
-            (cd "$OUT_DIR" && shasum -a 256 "${BASE_NAME}.part_"* > parts.sha256)
-            rm -f "$IPA" build_workspace/eldenring/*.nup
-          fi
+          shasum -a 256 "$IPA" > "$OUT_DIR/${BASE_NAME}.sha256"
+          split -b 5G -a 2 "$IPA" "$OUT_DIR/${BASE_NAME}.part_"
+          (cd "$OUT_DIR" && shasum -a 256 "${BASE_NAME}".part_* > parts.sha256)
+          rm -f "$IPA" build_workspace/eldenring/*.nup
 
           REMOTE_DIR="/home/ubuntu/switch"
           SSH_CMD="ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=20 -o ServerAliveCountMax=6"
           FAILED_FILES=()
 
-          for file in "$OUT_DIR/${BASE_NAME}.sha256" "$OUT_DIR/${BASE_NAME}.part_"* "$OUT_DIR/parts.sha256"; do
+          for file in "$OUT_DIR/${BASE_NAME}.sha256" "$OUT_DIR/${BASE_NAME}".part_* "$OUT_DIR/parts.sha256"; do
             [ -e "$file" ] || continue
             fname=$(basename "$file")
             ok=0
@@ -105,12 +134,13 @@ jobs:
               echo "Wysyłanie/wznawianie $fname (próba $attempt/6)..."
               if rsync -av --partial --partial-dir=.rsync-partial --timeout=120 \
                 -e "$SSH_CMD" \
-                "$file" "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${REMOTE_DIR}/${fname}"; then
+                "$file" "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${REMOTE_DIR}/"
+              then
                 ok=1
                 break
               fi
               wait_s=$((attempt * 20))
-              echo "Błąd $fname — czekam ${wait_s}s i próbuję dalej..."
+              echo "Błąd $fname - czekam ${wait_s}s i próbuję dalej..."
               sleep "$wait_s"
             done
 
